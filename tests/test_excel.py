@@ -60,14 +60,17 @@ def test_live_downside_and_drawdown_formulas_reference_returns(tmp_path: Path):
     downside = workbook["Downside_Risk_Metrics"]
 
     assert downside["B2"].value.startswith("=COUNT(")
-    assert "STDEV.S" in downside["C2"].value
-    assert "SUMPRODUCT" in downside["E2"].value
-    assert "Portfolio_Dashboard'!$B$4" in downside["E2"].value
+    assert "STDEV(" in downside["C2"].value
+    assert downside["E2"].value == '=IFERROR(SQRT(AVERAGE(\'Drawdown_Series\'!$H$2:$H$5)),"")'
+    drawdown = workbook["Drawdown_Series"]
+    assert drawdown["H2"].value == '=IF(ISNUMBER(\'Monthly_Simple_Returns\'!B2),MIN(\'Monthly_Simple_Returns\'!B2-\'Portfolio_Dashboard\'!$B$4,0)^2,"")'
+    assert drawdown["I5"].value == '=IF(ISNUMBER(B5),B5,I4)'
+    assert drawdown.column_dimensions["E"].hidden
     assert "PERCENTILE" in downside["G2"].value
     assert "SUMIF" in downside["H2"].value
     assert "Drawdown_Series" in downside["K2"].value
     assert "MAX" in downside["L2"].value
-    assert "INDEX" in downside["M2"].value
+    assert downside["M2"].value == '=IF(ISNUMBER(\'Drawdown_Series\'!I5),\'Drawdown_Series\'!I5,"")'
 
     drawdown_formulas = _formula_cells(workbook, "Drawdown_Series")
     assert drawdown_formulas
@@ -106,7 +109,13 @@ def test_portfolio_backtest_is_live_and_date_windowed(tmp_path: Path):
     assert any("PERCENTILE" in formula for formula in backtest_metric_formulas)
     assert any("SUMIF" in formula for formula in backtest_metric_formulas)
     assert any("MIN('Portfolio_Backtest'!$F$2" in formula for formula in backtest_metric_formulas)
-    assert any("LOOKUP" in formula for formula in backtest_metric_formulas)
+    assert not any("LOOKUP(" in formula for formula in backtest_metric_formulas)
+    assert any("'Portfolio_Backtest'!$J$5" in formula for formula in backtest_metric_formulas)
+    assert any("'Portfolio_Backtest'!$K$5" in formula for formula in backtest_metric_formulas)
+    assert backtest["I2"].value == '=IF(ISNUMBER(C2),MIN(C2-\'Portfolio_Dashboard\'!$B$4,0)^2,"")'
+    assert backtest["J5"].value == '=IF(ISNUMBER(D5),D5,J4)'
+    assert backtest["K5"].value == '=IF(ISNUMBER(F5),F5,K4)'
+    assert backtest.column_dimensions["I"].hidden
 
 
 def test_active_formulas_do_not_contain_implicit_intersection_operator(tmp_path: Path):

@@ -38,12 +38,17 @@ def _write_live_drawdown_sheet(
     for index, asset in enumerate(assets):
         return_col = index + 1
         drawdown_col = index + 1
-        wealth_col = helper_start + index * 3
+        wealth_col = helper_start + index * 5
         peak_col = wealth_col + 1
         duration_col = wealth_col + 2
+        shortfall_col = wealth_col + 3
+        latest_drawdown_col = wealth_col + 4
         worksheet.write(0, wealth_col, f"{asset} Wealth", fmt_header)
         worksheet.write(0, peak_col, f"{asset} Peak", fmt_header)
         worksheet.write(0, duration_col, f"{asset} Duration", fmt_header)
+        worksheet.write(0, shortfall_col, f"{asset} Squared Shortfall", fmt_header)
+        worksheet.write(0, latest_drawdown_col, f"{asset} Latest Drawdown", fmt_header)
+        mar_cell = "'Portfolio_Dashboard'!$B$4"
 
         for row in range(1, n_rows + 1):
             return_cell = f"'Monthly_Simple_Returns'!{xl_col_to_name(return_col)}{row + 1}"
@@ -77,8 +82,21 @@ def _write_live_drawdown_sheet(
             worksheet.write_formula(row, peak_col, peak_formula, fmt_pct)
             worksheet.write_formula(row, drawdown_col, drawdown_formula, fmt_pct)
             worksheet.write_formula(row, duration_col, duration_formula, fmt_integer)
+            # Scalar helpers avoid Excel implicit intersection on range expressions.
+            worksheet.write_formula(
+                row, shortfall_col,
+                f'=IF(ISNUMBER({return_cell}),MIN({return_cell}-{mar_cell},0)^2,"")',
+            )
+            previous_drawdown = '""' if row == 1 else f"{xl_col_to_name(latest_drawdown_col)}{row}"
+            worksheet.write_formula(
+                row, latest_drawdown_col,
+                f'=IF(ISNUMBER({drawdown_cell}),{drawdown_cell},{previous_drawdown})',
+                fmt_pct,
+            )
 
         references[asset] = {
+            "shortfall": _direct_range("Drawdown_Series", shortfall_col, n_rows),
+            "latest_drawdown": f"'Drawdown_Series'!{xl_col_to_name(latest_drawdown_col)}{n_rows + 1}",
             "drawdown": (
                 f"'Drawdown_Series'!${xl_col_to_name(drawdown_col)}$2:"
                 f"${xl_col_to_name(drawdown_col)}${n_rows + 1}"
@@ -91,7 +109,7 @@ def _write_live_drawdown_sheet(
 
     worksheet.set_column(
         helper_start,
-        helper_start + n_assets * 3 - 1,
+        helper_start + n_assets * 5 - 1,
         None,
         None,
         {"hidden": True},
@@ -126,6 +144,9 @@ def _write_portfolio_backtest_sheet(
     ]
     worksheet.write_row(0, 0, headers, fmt_header)
 
+    # H is reserved for the rolling 12-month return added in post-processing.
+    worksheet.write_row(0, 8, ["Squared Shortfall", "Latest Wealth", "Latest Drawdown"], fmt_header)
+    mar_cell = "'Portfolio_Dashboard'!$B$4"
     first_weight_excel_row = first_dashboard_row + 1
     for row, date in enumerate(returns.index, start=1):
         excel_row = row + 1
@@ -173,16 +194,30 @@ def _write_portfolio_backtest_sheet(
         worksheet.write_formula(row, 4, peak_formula, fmt_pct)
         worksheet.write_formula(row, 5, drawdown_formula, fmt_pct)
         worksheet.write_formula(row, 6, duration_formula, fmt_integer)
+        worksheet.write_formula(
+            row, 8, f'=IF(ISNUMBER(C{excel_row}),MIN(C{excel_row}-{mar_cell},0)^2,"")'
+        )
+        previous_wealth = '""' if row == 1 else f"J{excel_row - 1}"
+        previous_drawdown = '""' if row == 1 else f"K{excel_row - 1}"
+        worksheet.write_formula(
+            row, 9, f'=IF(ISNUMBER(D{excel_row}),D{excel_row},{previous_wealth})', fmt_pct
+        )
+        worksheet.write_formula(
+            row, 10, f'=IF(ISNUMBER(F{excel_row}),F{excel_row},{previous_drawdown})', fmt_pct
+        )
 
     worksheet.set_column(0, 0, 14)
     worksheet.set_column(1, 1, 10)
     worksheet.set_column(2, 5, 16)
     worksheet.set_column(6, 6, 18)
+    worksheet.set_column(8, 10, None, None, {"hidden": True})
     worksheet.freeze_panes(1, 1)
 
     return {
         "returns": f"'Portfolio_Backtest'!$C$2:$C${n_rows + 1}",
-        "wealth": f"'Portfolio_Backtest'!$D$2:$D${n_rows + 1}",
+        "latest_wealth": f"'Portfolio_Backtest'!$J${n_rows + 1}",
+        "shortfall": f"'Portfolio_Backtest'!$I$2:$I${n_rows + 1}",
+        "latest_drawdown": f"'Portfolio_Backtest'!$K${n_rows + 1}",
         "drawdown": f"'Portfolio_Backtest'!$F$2:$F${n_rows + 1}",
         "duration": f"'Portfolio_Backtest'!$G$2:$G${n_rows + 1}",
     }
@@ -198,7 +233,9 @@ def _write_portfolio_backtest_metrics(
     fmt_integer,
 ) -> None:
     returns_range = ranges["returns"]
-    wealth_range = ranges["wealth"]
+    latest_wealth = ranges["latest_wealth"]
+    shortfall_range = ranges["shortfall"]
+    latest_drawdown = ranges["latest_drawdown"]
     drawdown_range = ranges["drawdown"]
     duration_range = ranges["duration"]
 
@@ -253,7 +290,7 @@ def _write_portfolio_backtest_metrics(
     dashboard.write_formula(
         rows["cumulative_return"],
         1,
-        f'=IFERROR(LOOKUP(2,1/({wealth_range}<>""),{wealth_range})-1,"")',
+        f'=IF(ISNUMBER({latest_wealth}),{latest_wealth}-1,"")',
         fmt_pct,
     )
     dashboard.write_formula(
@@ -265,7 +302,7 @@ def _write_portfolio_backtest_metrics(
     dashboard.write_formula(
         rows["annualized_volatility"],
         1,
-        f'=IFERROR(STDEV.S({returns_range})*SQRT(12),"")',
+        f'=IFERROR(STDEV({returns_range})*SQRT(12),"")',
         fmt_pct,
     )
     dashboard.write_formula(
@@ -277,9 +314,7 @@ def _write_portfolio_backtest_metrics(
     dashboard.write_formula(
         rows["downside_deviation"],
         1,
-        f'=IFERROR(SQRT(SUMPRODUCT(--ISNUMBER({returns_range}),'
-        f'--({returns_range}<$B$4),({returns_range}-$B$4)^2)'
-        f'/COUNT({returns_range}))*SQRT(12),"")',
+        f'=IFERROR(SQRT(AVERAGE({shortfall_range})*12),"")',
         fmt_pct,
     )
     dashboard.write_formula(
@@ -309,7 +344,7 @@ def _write_portfolio_backtest_metrics(
     dashboard.write_formula(
         rows["current_drawdown"],
         1,
-        f'=IFERROR(LOOKUP(2,1/({drawdown_range}<>""),{drawdown_range}),"")',
+        f'=IF(ISNUMBER({latest_drawdown}),{latest_drawdown},"")',
         fmt_pct,
     )
     dashboard.write_formula(rows["worst_month"], 1, f'=IFERROR(MIN({returns_range}),"")', fmt_pct)
@@ -527,22 +562,21 @@ def build_workbook(
             "Current Drawdown",
         ]
         downside.write_row(0, 0, downside_headers, fmt_header)
-        mar_cell = "'Portfolio_Dashboard'!$B$4"
         for index, asset in enumerate(assets):
             row = index + 1
             return_range = _direct_range("Monthly_Simple_Returns", index + 1, n_rows)
             drawdown_range = drawdown_refs[asset]["drawdown"]
             duration_range = drawdown_refs[asset]["duration"]
+            shortfall_range = drawdown_refs[asset]["shortfall"]
+            latest_drawdown = drawdown_refs[asset]["latest_drawdown"]
             downside.write(row, 0, asset, fmt_header)
             downside.write_formula(row, 1, f"=COUNT({return_range})", fmt_integer)
-            downside.write_formula(row, 2, f'=IFERROR(STDEV.S({return_range}),"")', fmt_pct)
+            downside.write_formula(row, 2, f'=IFERROR(STDEV({return_range}),"")', fmt_pct)
             downside.write_formula(row, 3, f'=IFERROR(C{row + 1}*SQRT(12),"")', fmt_pct)
             downside.write_formula(
                 row,
                 4,
-                f'=IFERROR(SQRT(SUMPRODUCT(--ISNUMBER({return_range}),'
-                f'--({return_range}<{mar_cell}),({return_range}-{mar_cell})^2)'
-                f'/COUNT({return_range})),"")',
+                f'=IFERROR(SQRT(AVERAGE({shortfall_range})),"")',
                 fmt_pct,
             )
             downside.write_formula(row, 5, f'=IFERROR(E{row + 1}*SQRT(12),"")', fmt_pct)
@@ -567,8 +601,7 @@ def build_workbook(
             downside.write_formula(
                 row,
                 12,
-                f'=IFERROR(INDEX({drawdown_range},'
-                f'MATCH(9.99999999999999E+307,{return_range})),"")',
+                f'=IF(ISNUMBER({latest_drawdown}),{latest_drawdown},"")',
                 fmt_pct,
             )
         downside.freeze_panes(1, 1)
