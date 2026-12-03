@@ -33,8 +33,16 @@ def test_phase1_tweaks_fix_downside_and_add_annual_tail_risk(tmp_path: Path):
 
     downside_row = _find_label_row(dashboard, "Annualized Downside Deviation")
     downside_formula = dashboard.cell(row=downside_row, column=2).value
-    assert "IFERROR((\'Portfolio_Backtest\'!$C$2" not in downside_formula
-    assert "SUMPRODUCT(IFERROR" in downside_formula
+    assert downside_formula == '=IFERROR(SQRT(AVERAGE(\'Portfolio_Backtest\'!$I$2:$I$14)*12),"")'
+    assert backtest["I14"].value == '=IF(ISNUMBER(C14),MIN(C14-\'Portfolio_Dashboard\'!$B$4,0)^2,"")'
+    assert backtest.column_dimensions["I"].hidden
+    # Confirm the public generator/postprocessor keeps scalar formulas intact.
+    for sheet_name in ("Portfolio_Dashboard", "Portfolio_Backtest", "Downside_Risk_Metrics", "Drawdown_Series"):
+        formulas = [cell.value for row in workbook[sheet_name].iter_rows() for cell in row
+                    if cell.data_type == "f"]
+        assert formulas
+        assert all("@" not in formula and "_xlfn.SINGLE" not in formula for formula in formulas)
+        assert all("LOOKUP(" not in formula and "STDEV.S(" not in formula for formula in formulas)
 
     assert _find_label_row(dashboard, "Historical Monthly 95% VaR")
     assert _find_label_row(dashboard, "Historical Monthly 95% CVaR")
