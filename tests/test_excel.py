@@ -145,3 +145,35 @@ def test_validation_sheet_exists(tmp_path: Path):
     workbook = openpyxl.load_workbook(output)
     assert "Validation" in workbook.sheetnames
     assert "Observation_Counts" in workbook.sheetnames
+
+
+def test_parametric_annualized_tail_risk_uses_current_portfolio_risk(tmp_path: Path):
+    returns = pd.DataFrame(
+        {"A": [0.10, -0.20, 0.05, 0.25], "B": [0.02, -0.01, 0.03, -0.04]},
+        index=pd.date_range("2024-01-31", periods=4, freq="ME"),
+    )
+    output = tmp_path / "test.xlsx"
+    build_workbook(analyze_returns(returns, min_observations=2), output)
+    workbook = openpyxl.load_workbook(output, data_only=False)
+    dashboard = workbook["Portfolio_Dashboard"]
+    labels = {cell.value: cell.row for cell in dashboard["A"] if cell.value}
+
+    sharpe_row = labels["Sharpe Ratio"]
+    risk_row = labels["Portfolio Risk"]
+    total_row = labels["Total"]
+    assert labels["Parametric Annualized 95% VaR"] == sharpe_row + 1
+    assert labels["Parametric Annualized 95% CVaR"] == sharpe_row + 2
+    assert labels["Historical Portfolio Backtest"] == sharpe_row + 3
+
+    for label, multiplier in (
+        ("Parametric Annualized 95% VaR", 1.64485362695147),
+        ("Parametric Annualized 95% CVaR", 2.06271280750743),
+    ):
+        cell = dashboard.cell(labels[label], 2)
+        assert cell.value == (
+            f'=IFERROR(IF(AND($B${total_row}<>0,ISNUMBER($B${risk_row})),'
+            f'$B${risk_row}*{multiplier},""),"")'
+        )
+        assert cell.number_format == "0.00%"
+        assert cell.comment is not None
+        assert "zero expected return" in cell.comment.text
