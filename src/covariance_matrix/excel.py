@@ -452,6 +452,32 @@ def build_workbook(
             f'=IFERROR((B{total_row + 3}-$B$3)/B{total_row + 4},"")',
             fmt_num,
         )
+        # Portfolio Risk already equals monthly covariance volatility times sqrt(12).
+        # Zero-drift Gaussian loss quantile and expected shortfall at 95% confidence.
+        portfolio_value_cell = f"$B${total_row + 1}"
+        portfolio_risk_cell = f"$B${total_row + 4}"
+        tail_metrics = (
+            ("Parametric Annualized 95% VaR", 1.64485362695147),
+            ("Parametric Annualized 95% CVaR", 2.06271280750743),
+        )
+        for offset, (label, multiplier) in enumerate(tail_metrics, start=5):
+            row = total_row + offset
+            dashboard.write(row, 0, label, fmt_header)
+            dashboard.write_formula(
+                row,
+                1,
+                f'=IFERROR(IF(AND({portfolio_value_cell}<>0,ISNUMBER({portfolio_risk_cell})),'
+                f'{portfolio_risk_cell}*{multiplier},""),"")',
+                fmt_pct,
+            )
+            dashboard.write_comment(
+                row,
+                1,
+                "Positive loss estimate from monthly covariance-based portfolio volatility "
+                "annualized by sqrt(12). Assumes independent normally distributed monthly "
+                "returns and zero expected return. CVaR is the average loss in the worst "
+                "5% of modeled annual outcomes; VaR is the threshold for that tail.",
+            )
         dashboard.set_column(8, 8, None, None, {"hidden": True})
 
         backtest_ranges = _write_portfolio_backtest_sheet(
